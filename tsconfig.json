@@ -24,19 +24,25 @@
     "baseUrl": ".",
     "paths": {
       "@/*": [
-        "./src/*"
+        "./*"
       ],
       "@/components/*": [
-        "./src/components/*"
+        "./components/*"
+      ],
+      "@/features/*": [
+        "./features/*"
       ],
       "@/hooks/*": [
-        "./src/hooks/*"
+        "./hooks/*"
       ],
       "@/lib/*": [
-        "./src/lib/*"
+        "./lib/*"
       ],
-      "@/utils/*": [
-        "./src/utils/*"
+      "@/contexts/*": [
+        "./contexts/*"
+      ],
+      "@/app/*": [
+        "./app/*"
       ]
     },
     "target": "ES2017"

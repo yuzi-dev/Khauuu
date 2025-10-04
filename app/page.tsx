@@ -1,8 +1,8 @@
-import Navbar from "@/components/Navbar";
-import Hero from "@/components/Hero";
-import FeaturedSection from "@/components/FeaturedSection";
-import PopularFoodsSection from "@/components/PopularFoodsSection";
-import Footer from "@/components/Footer";
+import Navbar from "@/components/layout/navbar";
+import Hero from "@/components/hero";
+import FeaturedSection from "@/features/restaurants/components/featured-section";
+import PopularFoodsSection from "@/features/restaurants/components/popular-foods-section";
+import Footer from "@/components/layout/footer";
 
 export default function Home() {
   return (

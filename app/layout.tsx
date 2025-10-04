@@ -6,7 +6,7 @@ import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ReactQueryProvider } from "@/components/providers/react-query-provider";
 import { AuthProvider } from "@/contexts/AuthContext";
-import Chat from "@/components/Chat";
+import Chat from "@/components/chat";
 
 const inter = Inter({ subsets: ["latin"] });
 
