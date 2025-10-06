@@ -11,17 +11,24 @@ import { useAuth } from "@/contexts/AuthContext";
 import ProfileAvatar from "@/features/profile/components/profile-avatar";
 import NotificationModal from '@/components/modals/notification-modal';
 import { supabase } from '@/lib/supabase';
+import { useNotifications } from '@/hooks/useNotifications';
 
 const Navbar = () => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isNotificationModalOpen, setIsNotificationModalOpen] = useState(false);
-  const [notificationCount, setNotificationCount] = useState(0);
+  const [followRequestCount, setFollowRequestCount] = useState(0);
   const router = useRouter();
   const { user, loading } = useAuth();
 
-  // Fetch notification count
+  // Use real-time notifications hook
+  const { unreadCount } = useNotifications();
+
+  // Calculate total notification count (follow requests + unread notifications)
+  const totalNotificationCount = followRequestCount + unreadCount;
+
+  // Fetch follow request count only
   useEffect(() => {
-    const fetchNotificationCount = async () => {
+    const fetchFollowRequestCount = async () => {
       if (!user) return;
       
       try {
@@ -29,32 +36,22 @@ const Navbar = () => {
         const { data: { session } } = await supabase.auth.getSession();
         if (!session?.access_token) return;
 
-        const [followRequestsRes, notificationsRes] = await Promise.all([
-          fetch('/api/follows/requests', {
-            headers: {
-              'Authorization': `Bearer ${session.access_token}`,
-            },
-          }),
-          fetch('/api/notifications', {
-            headers: {
-              'Authorization': `Bearer ${session.access_token}`,
-            },
-          })
-        ]);
+        const followRequestsRes = await fetch('/api/follows/requests', {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        });
         
-        if (followRequestsRes.ok && notificationsRes.ok) {
+        if (followRequestsRes.ok) {
           const followRequests = await followRequestsRes.json();
-          const notifications = await notificationsRes.json();
-          
-          const totalCount = (followRequests.length || 0) + (notifications.length || 0);
-          setNotificationCount(totalCount);
+          setFollowRequestCount(followRequests.requests?.length || 0);
         }
       } catch (error) {
-        console.error('Error fetching notification count:', error);
+        console.error('Error fetching follow request count:', error);
       }
     };
 
-    fetchNotificationCount();
+    fetchFollowRequestCount();
   }, [user]);
 
   return (
@@ -96,9 +93,9 @@ const Navbar = () => {
               className="relative"
             >
               <Bell className="w-4 h-4" />
-              {notificationCount > 0 && (
+              {totalNotificationCount > 0 && (
                 <Badge variant="destructive" className="absolute -top-2 -right-2 text-xs w-5 h-5 p-0 flex items-center justify-center">
-                  {notificationCount}
+                  {totalNotificationCount}
                 </Badge>
               )}
             </Button>
@@ -169,9 +166,9 @@ const Navbar = () => {
                 >
                   <Bell className="w-4 h-4" />
                   Notifications
-                  {notificationCount > 0 && (
+                  {totalNotificationCount > 0 && (
                     <Badge variant="destructive" className="ml-2 text-xs">
-                      {notificationCount}
+                      {totalNotificationCount}
                     </Badge>
                   )}
                 </Button>

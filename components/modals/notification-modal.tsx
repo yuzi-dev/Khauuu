@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
@@ -10,6 +10,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Check, X, Star, User, MessageSquare } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '@/lib/supabase';
+import { useNotifications } from '@/hooks/useNotifications';
 
 interface FollowRequest {
   id: string;
@@ -25,7 +26,8 @@ interface FollowRequest {
 
 interface Notification {
   id: string;
-  type: 'review' | 'follow';
+  type: 'review' | 'follow' | 'follow_request' | 'follow_accepted' | 'like' | 'comment' | 'mention' | 'message_final';
+  title: string;
   message: string;
   user: {
     user_id: string;
@@ -34,6 +36,7 @@ interface Notification {
     profile_image_url: string | null;
   };
   timestamp: string;
+  read: boolean;
   data: any;
 }
 
@@ -44,17 +47,86 @@ interface NotificationModalProps {
 
 export default function NotificationModal({ open, onOpenChange }: NotificationModalProps) {
   const [followRequests, setFollowRequests] = useState<FollowRequest[]>([]);
-  const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState('requests');
+  const observerRef = useRef<IntersectionObserver | null>(null);
+  const observedNotifications = useRef<Set<string>>(new Set());
+
+  // Use the real-time notifications hook
+  const {
+    notifications,
+    unreadCount,
+    loading: notificationsLoading,
+    error: notificationsError,
+    markAsRead,
+    markAllAsRead,
+    deleteNotification,
+    refetch
+  } = useNotifications();
+
+  // Auto-mark notifications as read when they become visible
+  const handleNotificationVisible = useCallback(async (notificationId: string) => {
+    if (!observedNotifications.current.has(notificationId)) {
+      observedNotifications.current.add(notificationId);
+      try {
+        await markAsRead(notificationId);
+      } catch (error) {
+        console.error('Error auto-marking notification as read:', error);
+        // Remove from observed set if marking failed so it can be retried
+        observedNotifications.current.delete(notificationId);
+      }
+    }
+  }, [markAsRead]);
+
+  // Set up intersection observer for auto-read functionality
+  useEffect(() => {
+    if (!open || activeTab !== 'activity') {
+      // Clean up observer when modal is closed or not on activity tab
+      if (observerRef.current) {
+        observerRef.current.disconnect();
+        observerRef.current = null;
+      }
+      observedNotifications.current.clear();
+      return;
+    }
+
+    // Create intersection observer
+    observerRef.current = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            const notificationId = entry.target.getAttribute('data-notification-id');
+            const isUnread = entry.target.getAttribute('data-unread') === 'true';
+            
+            if (notificationId && isUnread) {
+              handleNotificationVisible(notificationId);
+            }
+          }
+        });
+      },
+      {
+        root: null, // Use viewport as root
+        rootMargin: '0px',
+        threshold: 0.5 // Trigger when 50% of the notification is visible
+      }
+    );
+
+    return () => {
+      if (observerRef.current) {
+        observerRef.current.disconnect();
+        observerRef.current = null;
+      }
+      observedNotifications.current.clear();
+    };
+  }, [open, activeTab, handleNotificationVisible]);
 
   useEffect(() => {
     if (open) {
-      fetchData();
+      fetchFollowRequests();
     }
   }, [open]);
 
-  const fetchData = async () => {
+  const fetchFollowRequests = async () => {
     setLoading(true);
     try {
       // Get session token for authentication
@@ -70,22 +142,15 @@ export default function NotificationModal({ open, onOpenChange }: NotificationMo
         'Content-Type': 'application/json'
       };
 
-      // Fetch follow requests
+      // Fetch follow requests only (notifications are handled by the hook)
       const requestsResponse = await fetch('/api/follows/requests', { headers });
       if (requestsResponse.ok) {
         const requestsData = await requestsResponse.json();
         setFollowRequests(requestsData.requests || []);
       }
-
-      // Fetch activity notifications
-      const notificationsResponse = await fetch('/api/notifications', { headers });
-      if (notificationsResponse.ok) {
-        const notificationsData = await notificationsResponse.json();
-        setNotifications(notificationsData.notifications || []);
-      }
     } catch (error) {
-      console.error('Error fetching notifications:', error);
-      toast.error('Failed to load notifications');
+      console.error('Error fetching follow requests:', error);
+      toast.error('Failed to load follow requests');
     } finally {
       setLoading(false);
     }
@@ -93,7 +158,6 @@ export default function NotificationModal({ open, onOpenChange }: NotificationMo
 
   const handleFollowRequest = async (requestId: string, accept: boolean) => {
     try {
-      // Get session token for authentication
       const { data: { session } } = await supabase.auth.getSession();
       
       if (!session?.access_token) {
@@ -101,25 +165,47 @@ export default function NotificationModal({ open, onOpenChange }: NotificationMo
         return;
       }
 
-      const response = await fetch('/api/follows/respond', {
-        method: 'POST',
+      const response = await fetch('/api/follows/requests', {
+        method: 'PATCH',
         headers: {
-          'Content-Type': 'application/json',
           'Authorization': `Bearer ${session.access_token}`,
+          'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ requestId, accept }),
+        body: JSON.stringify({
+          request_id: requestId,
+          action: accept ? 'accept' : 'reject'
+        })
       });
 
       if (response.ok) {
-        // Remove the request from the list
-        setFollowRequests(prev => prev.filter(req => req.id !== requestId));
-        toast.success(accept ? 'Follow request accepted' : 'Follow request declined');
+        toast.success(accept ? 'Follow request accepted' : 'Follow request rejected');
+        // Refresh follow requests to update the UI
+        fetchFollowRequests();
       } else {
-        toast.error('Failed to respond to follow request');
+        toast.error('Failed to process follow request');
       }
     } catch (error) {
-      console.error('Error responding to follow request:', error);
-      toast.error('Failed to respond to follow request');
+      console.error('Error handling follow request:', error);
+      toast.error('Failed to process follow request');
+    }
+  };
+
+  const markNotificationAsRead = async (notificationId: string) => {
+    try {
+      await markAsRead(notificationId);
+    } catch (error) {
+      console.error('Error marking notification as read:', error);
+      toast.error('Failed to mark notification as read');
+    }
+  };
+
+  const markAllNotificationsAsRead = async () => {
+    try {
+      await markAllAsRead();
+      toast.success('All notifications marked as read');
+    } catch (error) {
+      console.error('Error marking all notifications as read:', error);
+      toast.error('Failed to mark all notifications as read');
     }
   };
 
@@ -139,7 +225,10 @@ export default function NotificationModal({ open, onOpenChange }: NotificationMo
       case 'review':
         return <Star className="w-4 h-4 text-yellow-500" />;
       case 'follow':
+      case 'follow_accepted':
         return <User className="w-4 h-4 text-blue-500" />;
+      case 'follow_request':
+        return <User className="w-4 h-4 text-orange-500" />;
       default:
         return <MessageSquare className="w-4 h-4 text-gray-500" />;
     }
@@ -221,6 +310,19 @@ export default function NotificationModal({ open, onOpenChange }: NotificationMo
           </TabsContent>
           
           <TabsContent value="activity" className="mt-4">
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="text-sm font-medium">Recent Activity</h3>
+              {notifications.some(n => !n.read) && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={markAllNotificationsAsRead}
+                  className="text-xs"
+                >
+                  Mark all as read
+                </Button>
+              )}
+            </div>
             <ScrollArea className="h-[400px]">
               {loading ? (
                 <div className="flex items-center justify-center h-32">
@@ -232,34 +334,67 @@ export default function NotificationModal({ open, onOpenChange }: NotificationMo
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {notifications.map((notification) => (
-                    <div key={notification.id} className="flex items-start space-x-3 p-3 border rounded-lg">
-                      <div className="flex-shrink-0 mt-1">
-                        {getNotificationIcon(notification.type)}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center space-x-2 mb-1">
-                          <Avatar className="w-6 h-6">
-                            <AvatarImage src={notification.user.profile_image_url || ''} />
-                            <AvatarFallback className="text-xs">
-                              {(notification.user.full_name || notification.user.username).charAt(0).toUpperCase()}
-                            </AvatarFallback>
-                          </Avatar>
-                          <span className="text-xs text-muted-foreground">
-                            {formatTimeAgo(notification.timestamp)}
-                          </span>
+                  {notifications.map((notification) => {
+                    const NotificationComponent = ({ notification }: { notification: any }) => {
+                      const notificationRef = useRef<HTMLDivElement>(null);
+
+                      // Observe this notification for auto-read functionality
+                      useEffect(() => {
+                        const element = notificationRef.current;
+                        if (!element || !observerRef.current || notification.read) return;
+
+                        observerRef.current.observe(element);
+
+                        return () => {
+                          if (observerRef.current && element) {
+                            observerRef.current.unobserve(element);
+                          }
+                        };
+                      }, [notification.read]);
+
+                      return (
+                        <div 
+                          ref={notificationRef}
+                          key={notification.id}
+                          data-notification-id={notification.id}
+                          data-unread={!notification.read}
+                          className={`flex items-start space-x-3 p-3 border rounded-lg transition-colors ${
+                            !notification.read ? 'bg-blue-50 border-blue-200' : 'hover:bg-gray-50'
+                          }`}
+                        >
+                          <div className="flex-shrink-0 mt-1">
+                            {getNotificationIcon(notification.type)}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center space-x-2 mb-1">
+                              <Avatar className="w-6 h-6">
+                                <AvatarImage src={notification.user?.profile_image_url || ''} />
+                                <AvatarFallback className="text-xs">
+                                  {(notification.user?.full_name || notification.user?.username || 'U').charAt(0).toUpperCase()}
+                                </AvatarFallback>
+                              </Avatar>
+                              <span className="text-xs text-muted-foreground">
+                                {formatTimeAgo(notification.timestamp)}
+                              </span>
+                              {!notification.read && (
+                                <div className="w-2 h-2 bg-blue-500 rounded-full"></div>
+                              )}
+                            </div>
+                            <p className={`text-sm ${!notification.read ? 'font-medium text-foreground' : 'text-foreground'}`}>
+                              {notification.message}
+                            </p>
+                            {notification.type === 'review' && notification.data?.comment && (
+                              <p className="text-xs text-muted-foreground mt-1 italic">
+                                "{notification.data.comment}"
+                              </p>
+                            )}
+                          </div>
                         </div>
-                        <p className="text-sm text-foreground">
-                          {notification.message}
-                        </p>
-                        {notification.type === 'review' && notification.data.comment && (
-                          <p className="text-xs text-muted-foreground mt-1 italic">
-                            "{notification.data.comment}"
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  ))}
+                      );
+                    };
+
+                    return <NotificationComponent key={notification.id} notification={notification} />;
+                  })}
                 </div>
               )}
             </ScrollArea>
